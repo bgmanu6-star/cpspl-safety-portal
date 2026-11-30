@@ -60,13 +60,17 @@
         visibility: visible;
       }
       #print-area {
-        position: absolute;
-        left: 0;
-        top: 0;
-        width: 100%;
+        position: absolute !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 100% !important;
+        height: auto !important;
+        overflow: visible !important;
         color: #000 !important;
         background: #fff !important;
       }
+      @page { size: A4 portrait; margin: 10mm; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       .no-print {
         display: none !important;
       }
@@ -3471,33 +3475,18 @@ ${sec('Manpower & Exposure Log')}
 
     function printDocNow() {
       if (!_lastPrintHTML) { showToast('Nothing to print.', 'error'); return; }
+      const prevTitle = document.title;
       document.title = sanitizeFilename(_lastPrintTitle);
-      const old = document.getElementById('hidden-print-frame');
-      if (old) old.remove();
-      const iframe = document.createElement('iframe');
-      iframe.id = 'hidden-print-frame';
-      iframe.setAttribute('aria-hidden', 'true');
-      iframe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;border:0;opacity:0;pointer-events:none;';
-      const doc = `<!DOCTYPE html><html><head><meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${_lastPrintTitle}</title>
-<style>*{box-sizing:border-box;}html,body{margin:0;background:#fff;}@page{size:A4 portrait;margin:10mm;}@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}</style>
-</head><body>${_lastPrintHTML}</body></html>`;
-      let printed = false;
-      const fire = () => {
-        if (printed) return;
-        printed = true;
-        try { iframe.contentWindow.focus(); iframe.contentWindow.print(); }
-        catch (err) { showToast('Could not open the print dialog.', 'error'); }
-        setTimeout(() => { if (iframe.parentNode) iframe.remove(); URL.revokeObjectURL(blobUrl); }, 1500);
-      };
-      const blob = new Blob([doc], { type: 'text/html' });
-      const blobUrl = URL.createObjectURL(blob);
-      iframe.onload = () => setTimeout(fire, 300);
-      document.body.appendChild(iframe);
-      iframe.src = blobUrl;
-      const fallbackDelay = Math.min(5000, 1200 + Math.floor(_lastPrintHTML.length / 800));
-      setTimeout(fire, fallbackDelay);
+      // Remove fixed/overflow styles so @media print CSS can take over
+      const pa = document.getElementById('print-area');
+      const prevStyle = pa ? pa.style.cssText : '';
+      if (pa) pa.style.cssText = 'background:#fff;';
+      window.print();
+      // Restore after print dialog closes
+      setTimeout(() => {
+        document.title = prevTitle;
+        if (pa) pa.style.cssText = prevStyle;
+      }, 500);
     }
 
     function hidePrintArea() {
