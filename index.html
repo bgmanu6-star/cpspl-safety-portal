@@ -16,6 +16,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore-compat.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   
   <script>
     tailwind.config = {
@@ -3415,16 +3416,19 @@ ${sec('Manpower & Exposure Log')}
       const actionBar = `
         <div class="no-print" style="position:sticky;top:0;z-index:10;background:#0f172a;padding:10px 16px;display:flex;align-items:center;gap:10px;border-bottom:2px solid #f97316;">
           <button onclick="hidePrintArea()" style="background:#4b5563;color:#fff;border:none;font-weight:700;font-size:13px;padding:8px 18px;border-radius:6px;cursor:pointer;">✕ Close</button>
-          <button onclick="downloadHSEReport()" style="background:#16a34a;color:#fff;border:none;font-weight:700;font-size:13px;padding:8px 18px;border-radius:6px;cursor:pointer;">⬇️ Download PDF</button>
-          <span style="color:#94a3b8;font-size:11px;margin-left:auto;">Tap Close to return to the app</span>
+          <button onclick="downloadHSEReport()" style="background:#16a34a;color:#fff;border:none;font-weight:700;font-size:13px;padding:8px 18px;border-radius:6px;cursor:pointer;">⬇️ PDF</button>
+          <button onclick="downloadHSEExcel()" style="background:#1d4ed8;color:#fff;border:none;font-weight:700;font-size:13px;padding:8px 18px;border-radius:6px;cursor:pointer;">📊 Excel</button>
+          <span style="color:#94a3b8;font-size:11px;margin-left:auto;">Tap Close to return</span>
         </div>`;
       _lastPrintHTML = reportHTML;
       _lastPrintTitle = `HSE Monthly Report — ${monthName} ${year}`;
+      _hseReportMonth = month;
+      _hseReportYear  = year;
       pa.innerHTML = actionBar + reportHTML;
       pa.classList.remove('hidden');
       pa.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;overflow-y:auto;background:#fff;';
       pa.scrollTop = 0;
-      showToast('Report ready — tap Print to save as PDF.', 'success');
+      showToast('Report ready — tap PDF or Excel to download.', 'success');
       clearHSESignature();
     }
 
@@ -3469,36 +3473,126 @@ ${sec('Manpower & Exposure Log')}
     // ============================================================
     let _lastPrintHTML = '';
     let _lastPrintTitle = 'Document';
+    let _hseReportMonth = 0;
+    let _hseReportYear  = 0;
 
     function sanitizeFilename(str) {
       return String(str || 'Document').replace(/[\/\\:*?"<>|]/g, '-').trim();
     }
 
+    // ---- PDF download — captures the already-rendered on-screen report ----
     function downloadHSEReport() {
-      if (!_lastPrintHTML) { showToast('No report to download.', 'error'); return; }
+      const root = document.getElementById('hse-report-root');
+      if (!root) { showToast('Generate the report first.', 'error'); return; }
       showToast('Generating PDF… please wait.', 'info');
       const filename = sanitizeFilename(_lastPrintTitle) + '.pdf';
-      // Build a temporary off-screen container with the report content
-      const wrapper = document.createElement('div');
-      wrapper.style.cssText = 'position:fixed;left:-9999px;top:0;width:794px;background:#fff;font-family:Arial,sans-serif;padding:0;';
-      wrapper.innerHTML = _lastPrintHTML;
-      document.body.appendChild(wrapper);
       const opt = {
-        margin: [8, 8, 8, 8],
+        margin: [6, 6, 6, 6],
         filename,
-        image: { type: 'jpeg', quality: 0.92 },
-        html2canvas: { scale: 1.5, useCORS: true, logging: false, backgroundColor: '#fff' },
+        image: { type: 'jpeg', quality: 0.95 },
+        html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff', scrollY: 0 },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
       };
-      html2pdf().set(opt).from(wrapper).save()
-        .then(() => {
-          document.body.removeChild(wrapper);
-          showToast('PDF downloaded!', 'success');
-        })
-        .catch(() => {
-          document.body.removeChild(wrapper);
-          showToast('PDF generation failed. Try again.', 'error');
-        });
+      html2pdf().set(opt).from(root).save()
+        .then(() => showToast('PDF downloaded!', 'success'))
+        .catch(() => showToast('PDF failed. Try again.', 'error'));
+    }
+
+    // ---- Excel download — full data, 3 sheets ----
+    function downloadHSEExcel() {
+      const month = _hseReportMonth, year = _hseReportYear;
+      if (!month || !year) { showToast('Generate the report first.', 'error'); return; }
+      const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+      const monthName  = monthNames[month - 1];
+      const monthPfx   = `${year}-${String(month).padStart(2,'0')}`;
+
+      // --- Same data computation as generateHSEReport ---
+      const mpMap = {};
+      (dbState.manpower || []).filter(e => (e.date||'').startsWith(monthPfx)).forEach(e => { mpMap[e.date] = e; });
+
+      const smTotals = (dbState.safetyMetrics || []).filter(m => (m.date||'').startsWith(monthPfx))
+        .reduce((a,m) => ({ toolbox: a.toolbox+(m.toolboxTalks||0), attendance: a.attendance+(m.attendance||0),
+          induction: a.induction+(m.inductions||0), firstAid: a.firstAid+(m.firstAid||0), penalties: a.penalties+(m.penalties||0) }),
+          { toolbox:0, attendance:0, induction:0, firstAid:0, penalties:0 });
+
+      const allObs = dbState.hazards || [];
+      const mc     = dbState.hseManualCounts || {};
+      const obsRaised  = allObs.filter(h => (h.date||'').startsWith(monthPfx)).length + (Number(mc.extraObsRaised)||0);
+      const obsClosed  = allObs.filter(h => (h.date||'').startsWith(monthPfx) && h.status === 'Closed').length + (Number(mc.extraObsClosed)||0);
+      const obsOpen    = Math.max(0, obsRaised - obsClosed);
+      const incCount   = (dbState.incidents||[]).filter(i => (i.date||'').startsWith(monthPfx)).length + (Number(mc.extraIncidents)||0);
+      const ltifrData  = computeLTIFR(monthPfx);
+
+      const days = new Date(year, month, 0).getDate();
+      let cumHours = 0;
+      const mpRows = [];
+      for (let d = 1; d <= days; d++) {
+        const key   = `${monthPfx}-${String(d).padStart(2,'0')}`;
+        const entry = mpMap[key];
+        const label = `${String(d).padStart(2,'0')}/${String(month).padStart(2,'0')}/${year}`;
+        if (entry) {
+          const wkr = ctrWorkers(entry.contractorWorkers);
+          const stf = (entry.dayStaff||0) + (entry.nightStaff||0);
+          const md  = wkr + stf; const mh = md * 8; cumHours += mh;
+          mpRows.push([label, wkr, stf, md, mh, cumHours, '']);
+        } else {
+          mpRows.push([label, 0, 0, 0, 0, cumHours, 'Holiday / No Work']);
+        }
+      }
+      const totMd = mpRows.reduce((s,r) => s + (r[3]||0), 0);
+      const totMh = mpRows.reduce((s,r) => s + (r[4]||0), 0);
+
+      const wb = XLSX.utils.book_new();
+
+      // --- Sheet 1: Summary ---
+      const summaryAoa = [
+        [`HSE Monthly Report — ${monthName} ${year}`],
+        ['CTO Project, Chennai | Chettinad Products and Services Pvt. Ltd.'],
+        [],
+        ['SAFETY PERFORMANCE INDICATORS', ''],
+        ['Near Miss / Incidents',              incCount],
+        ['Warnings / Penalties',               smTotals.penalties + (Number(mc.extraWarnings)||0)],
+        ['First Aid Cases',                    smTotals.firstAid],
+        ['LTIFR (per 10⁶ manhours)',           Number(ltifrData.ltifr.toFixed(2))],
+        [],
+        ['HSE ACTIVITIES', ''],
+        ['Inductions Conducted',               smTotals.induction],
+        ['Toolbox Talks (TBTs) Held',          smTotals.toolbox],
+        ['TBT Total Attendance',               smTotals.attendance],
+        ['Observations Raised',                obsRaised],
+        ['Observations Closed',                obsClosed],
+        ['Observations Open',                  obsOpen],
+        [],
+        ['MANPOWER TOTALS', ''],
+        ['Total Mandays',                      totMd],
+        ['Total Manhours',                     totMh],
+        ['Cumulative Manhours (Month End)',     cumHours],
+      ];
+      const ws1 = XLSX.utils.aoa_to_sheet(summaryAoa);
+      ws1['!cols'] = [{ wch: 36 }, { wch: 14 }];
+      // Bold the title cell
+      if (ws1['A1']) ws1['A1'].s = { font: { bold: true, sz: 13 } };
+      XLSX.utils.book_append_sheet(wb, ws1, 'Summary');
+
+      // --- Sheet 2: Daily Manpower Log ---
+      const mpHeader = [['Date', 'Workers', 'Staff', 'Mandays', 'Manhours', 'Cum. Manhours', 'Remarks']];
+      const mpTotRow = [['TOTAL', '', '', totMd, totMh, cumHours, '']];
+      const ws2 = XLSX.utils.aoa_to_sheet(mpHeader.concat(mpRows).concat(mpTotRow));
+      ws2['!cols'] = [{ wch: 13 }, { wch: 9 }, { wch: 7 }, { wch: 10 }, { wch: 11 }, { wch: 15 }, { wch: 20 }];
+      XLSX.utils.book_append_sheet(wb, ws2, 'Daily Manpower Log');
+
+      // --- Sheet 3: Safety Metrics (day-wise) ---
+      const smHeader = [['Date', 'Toolbox Talks', 'TBT Attendance', 'Inductions', 'First Aid', 'Penalties']];
+      const smDetailRows = (dbState.safetyMetrics || [])
+        .filter(m => (m.date||'').startsWith(monthPfx))
+        .sort((a,b) => a.date.localeCompare(b.date))
+        .map(m => [m.date, m.toolboxTalks||0, m.attendance||0, m.inductions||0, m.firstAid||0, m.penalties||0]);
+      const ws3 = XLSX.utils.aoa_to_sheet(smHeader.concat(smDetailRows));
+      ws3['!cols'] = [{ wch: 13 }, { wch: 14 }, { wch: 16 }, { wch: 12 }, { wch: 11 }, { wch: 11 }];
+      XLSX.utils.book_append_sheet(wb, ws3, 'Safety Metrics');
+
+      XLSX.writeFile(wb, `HSE_Report_${monthName}_${year}.xlsx`);
+      showToast('Excel downloaded!', 'success');
     }
 
     function hidePrintArea() {
