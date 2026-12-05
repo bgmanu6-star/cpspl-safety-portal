@@ -1025,6 +1025,44 @@ service cloud.firestore {
         </section>
       </div>
 
+      <!-- ══════════════════════════════════════════════════
+           STORE SAFETY STOCK (Admin + Staff only)
+      ══════════════════════════════════════════════════ -->
+      <div id="view-store" class="space-y-5 hidden no-print">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h2 class="text-sm font-bold uppercase tracking-widest text-blue-400 flex items-center gap-2">
+              <i data-lucide="warehouse" class="w-4 h-4"></i> Store — Safety Stock
+            </h2>
+            <p class="text-[10px] text-slate-500 mt-0.5">Live data from CPSPL Store Portal · PPE &amp; Safety materials only</p>
+          </div>
+          <span id="store-last-sync" class="text-[9px] text-slate-600"></span>
+        </div>
+
+        <!-- Summary cards -->
+        <div id="store-summary-cards" class="grid grid-cols-2 gap-3"></div>
+
+        <!-- Stock table -->
+        <div class="overflow-x-auto rounded-xl border border-construction-border">
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="bg-slate-800 text-left">
+                <th class="px-3 py-2.5 font-bold text-slate-400 uppercase text-[10px]">Material</th>
+                <th class="px-3 py-2.5 font-bold text-slate-400 uppercase text-[10px]">Category</th>
+                <th class="px-3 py-2.5 font-bold text-slate-400 uppercase text-[10px] text-right">In Stock</th>
+                <th class="px-3 py-2.5 font-bold text-slate-400 uppercase text-[10px]">Unit</th>
+                <th class="px-3 py-2.5 font-bold text-slate-400 uppercase text-[10px]">Status</th>
+              </tr>
+            </thead>
+            <tbody id="store-stock-tbody" class="divide-y divide-slate-800/60">
+              <tr><td colspan="5" class="px-3 py-6 text-center text-xs text-slate-500">Loading store data…</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="text-[9px] text-slate-600 italic">Data is updated automatically whenever the Store Incharge saves an entry in the Store Portal.</p>
+      </div>
+
     </main>
 
     <!-- FOOTER COMPANY MARKER -->
@@ -1449,6 +1487,66 @@ service cloud.firestore {
     }
 
     // ------ real-time Firestore listener ------
+    // ------ Store Portal safety stock listener ------
+    let _storeListenerOff = null;
+    let _storeStock = { lastSync: null, items: [] };
+
+    function setupStoreListener() {
+      if (!db) return;
+      if (_storeListenerOff) _storeListenerOff();
+      _storeListenerOff = db.collection('cpspl_store').doc('state').onSnapshot(snap => {
+        if (snap.exists) {
+          const d = snap.data();
+          _storeStock = d.safetyStock || { lastSync: null, items: [] };
+          if (activeTab === 'store') renderStoreStock();
+        }
+      }, () => {});
+    }
+
+    function renderStoreStock() {
+      const { lastSync, items } = _storeStock;
+      const syncEl = document.getElementById('store-last-sync');
+      if (syncEl && lastSync) {
+        const d = new Date(lastSync);
+        syncEl.textContent = 'Last sync: ' + d.toLocaleString('en-IN', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' });
+      }
+      const total  = items.length;
+      const low    = items.filter(i => i.lowStock).length;
+      const cards  = document.getElementById('store-summary-cards');
+      if (cards) cards.innerHTML = `
+        <div class="bg-slate-900 border border-construction-border rounded-xl p-3">
+          <p class="text-[9px] font-bold uppercase text-slate-400 tracking-wider mb-1">Safety Items</p>
+          <p class="text-2xl font-black text-blue-400">${total}</p>
+          <p class="text-[9px] text-slate-500">PPE + Safety tracked</p>
+        </div>
+        <div class="bg-slate-900 border border-construction-border rounded-xl p-3">
+          <p class="text-[9px] font-bold uppercase text-slate-400 tracking-wider mb-1">Low Stock</p>
+          <p class="text-2xl font-black text-red-400">${low}</p>
+          <p class="text-[9px] text-slate-500">Need reorder</p>
+        </div>`;
+      const tbody = document.getElementById('store-stock-tbody');
+      if (!tbody) return;
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="px-3 py-6 text-center text-xs text-slate-500">No data yet. Store Incharge must save an entry in the Store Portal first.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(i => `
+        <tr class="${i.lowStock ? 'bg-red-950/10' : ''} hover:bg-slate-800/30">
+          <td class="px-3 py-2.5 text-xs text-slate-200 font-medium">${i.name}</td>
+          <td class="px-3 py-2.5">
+            <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${i.category==='PPE'?'text-orange-400 bg-orange-900/30':'text-red-400 bg-red-900/30'}">${i.category}</span>
+          </td>
+          <td class="px-3 py-2.5 text-sm font-black text-right ${i.lowStock?'text-red-400':'text-green-400'}">${i.stock}</td>
+          <td class="px-3 py-2.5 text-[10px] text-slate-500">${i.unit}</td>
+          <td class="px-3 py-2.5">
+            ${i.lowStock
+              ? '<span class="text-[9px] font-bold text-red-400 bg-red-900/30 px-1.5 py-0.5 rounded">⚠ Low Stock</span>'
+              : '<span class="text-[9px] font-bold text-green-400 bg-green-900/30 px-1.5 py-0.5 rounded">✓ OK</span>'}
+          </td>
+        </tr>`).join('');
+      lucide.createIcons();
+    }
+
     function setupFirestoreListener() {
       if (_fsListenerOff) _fsListenerOff();
       let skipFirst = true;
@@ -1539,6 +1637,7 @@ service cloud.firestore {
         _firebaseMode = true;
         setFirebaseStatus('online');
         setupFirestoreListener();
+        setupStoreListener();
 
       } catch (err) {
         console.error('Firebase init failed:', err);
@@ -1655,7 +1754,7 @@ service cloud.firestore {
       activeTab = tabId;
       
       // Hide all standard views
-      const views = ['view-dashboard', 'view-labour', 'view-reports', 'view-emergency', 'view-documents', 'view-admin', 'view-force-pin'];
+      const views = ['view-dashboard', 'view-labour', 'view-reports', 'view-emergency', 'view-documents', 'view-admin', 'view-store', 'view-force-pin'];
       views.forEach(v => document.getElementById(v).classList.add('hidden'));
       
       // Show requested tab view
@@ -1688,6 +1787,8 @@ service cloud.firestore {
         renderEmergencyGrid();
       } else if (tabId === 'documents') {
         renderDocumentLibrary();
+      } else if (tabId === 'store') {
+        renderStoreStock();
       } else if (tabId === 'admin') {
         renderPersonnelTable();
         renderContractorRegistry();
@@ -1729,6 +1830,14 @@ service cloud.firestore {
         </button>
       `;
 
+      if (currentUser.role === 'Admin' || currentUser.role === 'Staff') {
+        sidebar.insertAdjacentHTML('beforeend', `
+          <button onclick="switchTab('store')" class="flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-sm text-left font-medium transition-all text-slate-300 hover:bg-slate-800" data-tab-desktop="store">
+            <i data-lucide="warehouse" class="w-4 h-4"></i>
+            <span>Safety Stock</span>
+          </button>
+        `);
+      }
       if (currentUser.role === 'Admin') {
         sidebar.insertAdjacentHTML('beforeend', `
           <button onclick="switchTab('admin')" class="flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-sm text-left font-medium transition-all text-slate-300 hover:bg-slate-800" data-tab-desktop="admin">
@@ -1755,16 +1864,22 @@ service cloud.firestore {
         </button>
       `;
 
+      if (currentUser.role === 'Admin' || currentUser.role === 'Staff') {
+        mobileTabsHtml += `
+          <button onclick="switchTab('store')" class="flex flex-col items-center justify-center text-slate-400 hover:text-construction-orange transition-all py-1 px-2.5" data-tab-mobile="store">
+            <i data-lucide="warehouse" class="w-5 h-5 mb-0.5"></i>
+            <span class="text-[9px] font-medium">Stock</span>
+          </button>
+        `;
+      }
       if (currentUser.role === 'Admin') {
-        // Embed direct Admin tab entry explicitly inside the active mobile bottom navbar
         mobileTabsHtml += `
           <button onclick="switchTab('admin')" class="flex flex-col items-center justify-center text-slate-400 hover:text-construction-orange transition-all py-1 px-2.5" data-tab-mobile="admin">
             <i data-lucide="shield-alert" class="w-5 h-5 mb-0.5"></i>
             <span class="text-[9px] font-medium">Admin</span>
           </button>
         `;
-      } else {
-        // Fallback standard safety shortcuts
+      } else if (currentUser.role !== 'Staff') {
         mobileTabsHtml += `
           <button onclick="switchTab('emergency')" class="flex flex-col items-center justify-center text-slate-400 hover:text-construction-orange transition-all py-1 px-2.5" data-tab-mobile="emergency">
             <i data-lucide="phone-call" class="w-5 h-5 mb-0.5"></i>
