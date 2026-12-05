@@ -1061,6 +1061,20 @@ service cloud.firestore {
         </div>
 
         <p class="text-[9px] text-slate-600 italic">Data is updated automatically whenever the Store Incharge saves an entry in the Store Portal.</p>
+
+        <!-- Contractor / Labour Wise Issues -->
+        <div>
+          <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+            <h3 class="text-xs font-bold uppercase text-slate-300 tracking-widest flex items-center gap-1.5">
+              <i data-lucide="users" class="w-3.5 h-3.5 text-amber-400"></i> Contractor / Labour Wise Issues
+            </h3>
+            <input type="search" id="store-issue-search"
+              placeholder="Search contractor, material…"
+              oninput="_storeIssueFilter=this.value; renderStoreIssues()"
+              class="px-2 py-1 bg-slate-800 border border-construction-border rounded-lg text-slate-100 text-[11px] w-44">
+          </div>
+          <div id="store-issues-section" class="text-center text-xs text-slate-500 py-6">Loading…</div>
+        </div>
       </div>
 
     </main>
@@ -1489,7 +1503,9 @@ service cloud.firestore {
     // ------ real-time Firestore listener ------
     // ------ Store Portal safety stock listener ------
     let _storeListenerOff = null;
-    let _storeStock = { lastSync: null, items: [] };
+    let _storeStock  = { lastSync: null, items: [] };
+    let _storeIssues = { lastSync: null, entries: [] };
+    let _storeIssueFilter = '';
 
     function setupStoreListener() {
       if (!db) return;
@@ -1497,7 +1513,8 @@ service cloud.firestore {
       _storeListenerOff = db.collection('cpspl_store').doc('state').onSnapshot(snap => {
         if (snap.exists) {
           const d = snap.data();
-          _storeStock = d.safetyStock || { lastSync: null, items: [] };
+          _storeStock  = d.safetyStock  || { lastSync: null, items: [] };
+          _storeIssues = d.safetyIssues || { lastSync: null, entries: [] };
           if (activeTab === 'store') renderStoreStock();
         }
       }, () => {});
@@ -1512,6 +1529,7 @@ service cloud.firestore {
       }
       const total  = items.length;
       const low    = items.filter(i => i.lowStock).length;
+      const totalIssues = (_storeIssues.entries || []).length;
       const cards  = document.getElementById('store-summary-cards');
       if (cards) cards.innerHTML = `
         <div class="bg-slate-900 border border-construction-border rounded-xl p-3">
@@ -1523,28 +1541,98 @@ service cloud.firestore {
           <p class="text-[9px] font-bold uppercase text-slate-400 tracking-wider mb-1">Low Stock</p>
           <p class="text-2xl font-black text-red-400">${low}</p>
           <p class="text-[9px] text-slate-500">Need reorder</p>
+        </div>
+        <div class="bg-slate-900 border border-construction-border rounded-xl p-3">
+          <p class="text-[9px] font-bold uppercase text-slate-400 tracking-wider mb-1">Issues (90d)</p>
+          <p class="text-2xl font-black text-amber-400">${totalIssues}</p>
+          <p class="text-[9px] text-slate-500">Entries this period</p>
         </div>`;
+
+      // ── Stock table ──
       const tbody = document.getElementById('store-stock-tbody');
-      if (!tbody) return;
-      if (!items.length) {
-        tbody.innerHTML = '<tr><td colspan="5" class="px-3 py-6 text-center text-xs text-slate-500">No data yet. Store Incharge must save an entry in the Store Portal first.</td></tr>';
+      if (tbody) {
+        if (!items.length) {
+          tbody.innerHTML = '<tr><td colspan="5" class="px-3 py-6 text-center text-xs text-slate-500">No data yet. Store Incharge must save an entry in the Store Portal first.</td></tr>';
+        } else {
+          tbody.innerHTML = items.map(i => `
+            <tr class="${i.lowStock ? 'bg-red-950/10' : ''} hover:bg-slate-800/30">
+              <td class="px-3 py-2.5 text-xs text-slate-200 font-medium">${i.name}</td>
+              <td class="px-3 py-2.5">
+                <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${i.category==='PPE'?'text-orange-400 bg-orange-900/30':'text-red-400 bg-red-900/30'}">${i.category}</span>
+              </td>
+              <td class="px-3 py-2.5 text-sm font-black text-right ${i.lowStock?'text-red-400':'text-green-400'}">${i.stock}</td>
+              <td class="px-3 py-2.5 text-[10px] text-slate-500">${i.unit}</td>
+              <td class="px-3 py-2.5">
+                ${i.lowStock
+                  ? '<span class="text-[9px] font-bold text-red-400 bg-red-900/30 px-1.5 py-0.5 rounded">⚠ Low Stock</span>'
+                  : '<span class="text-[9px] font-bold text-green-400 bg-green-900/30 px-1.5 py-0.5 rounded">✓ OK</span>'}
+              </td>
+            </tr>`).join('');
+        }
+      }
+
+      // ── Contractor-wise Issues section ──
+      renderStoreIssues();
+      try { lucide.createIcons(); } catch(e) {}
+    }
+
+    function renderStoreIssues() {
+      const container = document.getElementById('store-issues-section');
+      if (!container) return;
+      const entries = (_storeIssues.entries || []);
+      const q = _storeIssueFilter.toLowerCase();
+      const filtered = q
+        ? entries.filter(e =>
+            (e.issuedToName||'').toLowerCase().includes(q) ||
+            (e.materialName||'').toLowerCase().includes(q) ||
+            (e.date||'').includes(q))
+        : entries;
+
+      if (!filtered.length) {
+        container.innerHTML = `
+          <div class="text-center text-xs text-slate-500 py-6">
+            ${entries.length ? 'No entries match your search.' : 'No issue records yet. Issue entries from the Store Portal will appear here.'}
+          </div>`;
         return;
       }
-      tbody.innerHTML = items.map(i => `
-        <tr class="${i.lowStock ? 'bg-red-950/10' : ''} hover:bg-slate-800/30">
-          <td class="px-3 py-2.5 text-xs text-slate-200 font-medium">${i.name}</td>
-          <td class="px-3 py-2.5">
-            <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${i.category==='PPE'?'text-orange-400 bg-orange-900/30':'text-red-400 bg-red-900/30'}">${i.category}</span>
-          </td>
-          <td class="px-3 py-2.5 text-sm font-black text-right ${i.lowStock?'text-red-400':'text-green-400'}">${i.stock}</td>
-          <td class="px-3 py-2.5 text-[10px] text-slate-500">${i.unit}</td>
-          <td class="px-3 py-2.5">
-            ${i.lowStock
-              ? '<span class="text-[9px] font-bold text-red-400 bg-red-900/30 px-1.5 py-0.5 rounded">⚠ Low Stock</span>'
-              : '<span class="text-[9px] font-bold text-green-400 bg-green-900/30 px-1.5 py-0.5 rounded">✓ OK</span>'}
-          </td>
-        </tr>`).join('');
-      lucide.createIcons();
+
+      // Group by issuedToName
+      const grouped = {};
+      filtered.forEach(e => {
+        const key = `${e.issuedToType||'?'} · ${e.issuedToName||'Unknown'}`;
+        if (!grouped[key]) grouped[key] = { type: e.issuedToType, name: e.issuedToName, entries: [] };
+        grouped[key].entries.push(e);
+      });
+
+      container.innerHTML = Object.values(grouped).map(g => `
+        <div class="rounded-xl border border-construction-border overflow-hidden mb-3">
+          <div class="bg-slate-800 px-3 py-2 flex items-center gap-2">
+            <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${g.type==='Contractor'?'text-amber-400 bg-amber-900/30':'text-blue-400 bg-blue-900/30'}">${g.type||'?'}</span>
+            <span class="text-xs font-bold text-slate-200">${g.name||'Unknown'}</span>
+            <span class="ml-auto text-[9px] text-slate-500">${g.entries.length} issue${g.entries.length>1?'s':''}</span>
+          </div>
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="bg-slate-900/60 text-left">
+                <th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500">Date</th>
+                <th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500">Material</th>
+                <th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500 text-right">Qty</th>
+                <th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500">Purpose</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/60">
+              ${g.entries.map(e => `
+                <tr class="hover:bg-slate-800/30">
+                  <td class="px-3 py-2 text-[10px] text-slate-400">${e.date||'—'}</td>
+                  <td class="px-3 py-2 text-xs text-slate-200">${e.materialName||'—'}
+                    <span class="ml-1 text-[8px] uppercase font-bold ${e.materialCategory==='PPE'?'text-orange-400':'text-red-400'}">${e.materialCategory||''}</span>
+                  </td>
+                  <td class="px-3 py-2 text-sm font-black text-red-400 text-right">${e.qty} <span class="text-[9px] font-normal text-slate-500">${e.unit||''}</span></td>
+                  <td class="px-3 py-2 text-[10px] text-slate-500">${e.purpose||'—'}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`).join('');
     }
 
     function setupFirestoreListener() {
