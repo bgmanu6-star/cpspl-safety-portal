@@ -1028,53 +1028,27 @@ service cloud.firestore {
       <!-- ══════════════════════════════════════════════════
            STORE SAFETY STOCK (Admin + Staff only)
       ══════════════════════════════════════════════════ -->
-      <div id="view-store" class="space-y-5 hidden no-print">
+      <div id="view-store" class="space-y-4 hidden no-print">
         <div class="flex items-center justify-between flex-wrap gap-2">
           <div>
             <h2 class="text-sm font-bold uppercase tracking-widest text-blue-400 flex items-center gap-2">
               <i data-lucide="warehouse" class="w-4 h-4"></i> Store — Safety Stock
             </h2>
-            <p class="text-[10px] text-slate-500 mt-0.5">Live data from CPSPL Store Portal · PPE &amp; Safety materials only</p>
+            <p class="text-[10px] text-slate-500 mt-0.5">Live from CPSPL Store Portal · PPE &amp; Safety materials only</p>
           </div>
-          <span id="store-last-sync" class="text-[9px] text-slate-600"></span>
+          <span id="store-last-sync" class="text-[9px] text-slate-500"></span>
         </div>
 
-        <!-- Summary cards -->
-        <div id="store-summary-cards" class="grid grid-cols-2 gap-3"></div>
+        <div id="store-summary-cards" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+        <div id="store-low-alert"></div>
 
-        <!-- Stock table -->
-        <div class="overflow-x-auto rounded-xl border border-construction-border">
-          <table class="w-full text-xs">
-            <thead>
-              <tr class="bg-slate-800 text-left">
-                <th class="px-3 py-2.5 font-bold text-slate-400 uppercase text-[10px]">Material</th>
-                <th class="px-3 py-2.5 font-bold text-slate-400 uppercase text-[10px]">Category</th>
-                <th class="px-3 py-2.5 font-bold text-slate-400 uppercase text-[10px] text-right">In Stock</th>
-                <th class="px-3 py-2.5 font-bold text-slate-400 uppercase text-[10px]">Unit</th>
-                <th class="px-3 py-2.5 font-bold text-slate-400 uppercase text-[10px]">Status</th>
-              </tr>
-            </thead>
-            <tbody id="store-stock-tbody" class="divide-y divide-slate-800/60">
-              <tr><td colspan="5" class="px-3 py-6 text-center text-xs text-slate-500">Loading store data…</td></tr>
-            </tbody>
-          </table>
-        </div>
+        <div id="store-tabs" class="flex gap-1.5 overflow-x-auto pb-1"></div>
+        <input type="search" id="store-search" placeholder="Search material or contractor…"
+          oninput="_storeQ=this.value.toLowerCase(); renderStorePane()"
+          class="w-full px-3 py-2 bg-slate-900 border border-construction-border rounded-lg text-slate-100 text-sm">
+        <div id="store-pane" class="space-y-3"></div>
 
-        <p class="text-[9px] text-slate-600 italic">Data is updated automatically whenever the Store Incharge saves an entry in the Store Portal.</p>
-
-        <!-- Contractor / Labour Wise Issues -->
-        <div>
-          <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
-            <h3 class="text-xs font-bold uppercase text-slate-300 tracking-widest flex items-center gap-1.5">
-              <i data-lucide="users" class="w-3.5 h-3.5 text-amber-400"></i> Contractor / Labour Wise Issues
-            </h3>
-            <input type="search" id="store-issue-search"
-              placeholder="Search contractor, material…"
-              oninput="_storeIssueFilter=this.value; renderStoreIssues()"
-              class="px-2 py-1 bg-slate-800 border border-construction-border rounded-lg text-slate-100 text-[11px] w-44">
-          </div>
-          <div id="store-issues-section" class="text-center text-xs text-slate-500 py-6">Loading…</div>
-        </div>
+        <p class="text-[9px] text-slate-600 italic">Read-only view. Data updates automatically whenever the Store Incharge saves an entry in the Store Portal.</p>
       </div>
 
     </main>
@@ -1501,11 +1475,28 @@ service cloud.firestore {
     }
 
     // ------ real-time Firestore listener ------
-    // ------ Store Portal safety stock listener ------
+    // ------ Store Portal → CTO Connect safety stock (read-only) ------
     let _storeListenerOff = null;
-    let _storeStock  = { lastSync: null, items: [] };
-    let _storeIssues = { lastSync: null, entries: [] };
-    let _storeIssueFilter = '';
+    let _storeStock   = { lastSync: null, items: [] };
+    let _storeHold    = { lastSync: null, contractors: [] };
+    let _storeIssues  = { lastSync: null, entries: [] };
+    let _storeReturns = { lastSync: null, entries: [] };
+    let _storeTab = 'stock', _storeQ = '', _storeHoldAll = false, _storeIssueType = 'all', _storeRetCond = 'all';
+    const STORE_COND = {
+      Good:      { l: 'Reusable',   c: 'text-emerald-300 bg-emerald-900/40' },
+      Damaged:   { l: 'Damaged',    c: 'text-amber-300 bg-amber-900/40' },
+      NotUsable: { l: 'Not Usable', c: 'text-orange-300 bg-orange-900/40' },
+      Condemned: { l: 'Condemned',  c: 'text-red-300 bg-red-900/40' },
+    };
+    const stQty = n => (Math.round(Number(n || 0) * 100) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+    const stDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '')
+      ? `${d.slice(8, 10)} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+d.slice(5, 7) - 1]} ${d.slice(0, 4)}` : (d || '—');
+    const stE = v => escapeHtml(String(v == null ? '' : v));
+    const stCat = c => `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${c === 'PPE' ? 'text-orange-300 bg-orange-900/30' : 'text-red-300 bg-red-900/30'}">${stE(c)}</span>`;
+    const stCondChip = id => { const x = STORE_COND[id] || STORE_COND.Good; return `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${x.c}">${x.l}</span>`; };
+    const stMatch = (...f) => !_storeQ || f.some(v => String(v || '').toLowerCase().includes(_storeQ));
+    const stEmpty = (icon, msg) => `<div class="rounded-xl border border-construction-border bg-slate-900/60 p-6 text-center"><i data-lucide="${icon}" class="w-6 h-6 text-slate-600 mx-auto mb-2"></i><p class="text-xs text-slate-500">${msg}</p></div>`;
+    const stPills = (items, sel, fn) => items.map(i => `<button onclick="${fn}('${i.v}')" class="shrink-0 text-[10px] font-bold uppercase px-3 py-1.5 rounded-full border ${i.v === sel ? 'bg-construction-orange border-construction-orange text-white' : 'bg-slate-900 border-construction-border text-slate-400'}">${i.l}</button>`).join('');
 
     // ---- Worker Induction register -> date-wise induction counts (doc cpspl_safety/inductions, written by the Worker Induction PWA) ----
     let _indData = null;   // { byDate: {'YYYY-MM-DD': n}, total }
@@ -1527,128 +1518,141 @@ service cloud.firestore {
       if (!db) return;
       if (_storeListenerOff) _storeListenerOff();
       _storeListenerOff = db.collection('cpspl_store').doc('state').onSnapshot(snap => {
-        if (snap.exists) {
-          const d = snap.data();
-          _storeStock  = d.safetyStock  || { lastSync: null, items: [] };
-          _storeIssues = d.safetyIssues || { lastSync: null, entries: [] };
-          if (activeTab === 'store') renderStoreStock();
-        }
+        if (!snap.exists) return;
+        const d = snap.data();
+        _storeStock   = d.safetyStock    || { lastSync: null, items: [] };
+        _storeHold    = d.safetyHoldings || { lastSync: null, contractors: [] };
+        _storeIssues  = d.safetyIssues   || { lastSync: null, entries: [] };
+        _storeReturns = d.safetyReturns  || { lastSync: null, entries: [] };
+        if (activeTab === 'store') renderStoreStock();
       }, () => {});
     }
 
+    function setStoreTab(t) { _storeTab = t; renderStoreStock(); }
+    function setStoreIssueType(v) { _storeIssueType = v; renderStorePane(); }
+    function setStoreRetCond(v) { _storeRetCond = v; renderStorePane(); }
+    function setStoreHoldAll(v) { _storeHoldAll = (v === 'all'); renderStorePane(); }
+
     function renderStoreStock() {
-      const { lastSync, items } = _storeStock;
+      const items = _storeStock.items || [];
+      const holders = (_storeHold.contractors || []).filter(c => c.totalInHand > 0.0001);
+      const low = items.filter(i => i.lowStock);
+      const dmg = items.filter(i => (i.damaged || 0) + (i.notUsable || 0) > 0).length;
       const syncEl = document.getElementById('store-last-sync');
-      if (syncEl && lastSync) {
-        const d = new Date(lastSync);
-        syncEl.textContent = 'Last sync: ' + d.toLocaleString('en-IN', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' });
-      }
-      const total  = items.length;
-      const low    = items.filter(i => i.lowStock).length;
-      const totalIssues = (_storeIssues.entries || []).length;
-      const cards  = document.getElementById('store-summary-cards');
-      if (cards) cards.innerHTML = `
-        <div class="bg-slate-900 border border-construction-border rounded-xl p-3">
-          <p class="text-[9px] font-bold uppercase text-slate-400 tracking-wider mb-1">Safety Items</p>
-          <p class="text-2xl font-black text-blue-400">${total}</p>
-          <p class="text-[9px] text-slate-500">PPE + Safety tracked</p>
-        </div>
-        <div class="bg-slate-900 border border-construction-border rounded-xl p-3">
-          <p class="text-[9px] font-bold uppercase text-slate-400 tracking-wider mb-1">Low Stock</p>
-          <p class="text-2xl font-black text-red-400">${low}</p>
-          <p class="text-[9px] text-slate-500">Need reorder</p>
-        </div>
-        <div class="bg-slate-900 border border-construction-border rounded-xl p-3">
-          <p class="text-[9px] font-bold uppercase text-slate-400 tracking-wider mb-1">Issues (90d)</p>
-          <p class="text-2xl font-black text-amber-400">${totalIssues}</p>
-          <p class="text-[9px] text-slate-500">Entries this period</p>
-        </div>`;
-
-      // ── Stock table ──
-      const tbody = document.getElementById('store-stock-tbody');
-      if (tbody) {
-        if (!items.length) {
-          tbody.innerHTML = '<tr><td colspan="5" class="px-3 py-6 text-center text-xs text-slate-500">No data yet. Store Incharge must save an entry in the Store Portal first.</td></tr>';
-        } else {
-          tbody.innerHTML = items.map(i => `
-            <tr class="${i.lowStock ? 'bg-red-950/10' : ''} hover:bg-slate-800/30">
-              <td class="px-3 py-2.5 text-xs text-slate-200 font-medium">${i.name}</td>
-              <td class="px-3 py-2.5">
-                <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${i.category==='PPE'?'text-orange-400 bg-orange-900/30':'text-red-400 bg-red-900/30'}">${i.category}</span>
-              </td>
-              <td class="px-3 py-2.5 text-sm font-black text-right ${i.lowStock?'text-red-400':'text-green-400'}">${i.stock}</td>
-              <td class="px-3 py-2.5 text-[10px] text-slate-500">${i.unit}</td>
-              <td class="px-3 py-2.5">
-                ${i.lowStock
-                  ? '<span class="text-[9px] font-bold text-red-400 bg-red-900/30 px-1.5 py-0.5 rounded">⚠ Low Stock</span>'
-                  : '<span class="text-[9px] font-bold text-green-400 bg-green-900/30 px-1.5 py-0.5 rounded">✓ OK</span>'}
-              </td>
-            </tr>`).join('');
-        }
-      }
-
-      // ── Contractor-wise Issues section ──
-      renderStoreIssues();
-      try { lucide.createIcons(); } catch(e) {}
+      if (syncEl) syncEl.textContent = _storeStock.lastSync
+        ? 'Last sync: ' + new Date(_storeStock.lastSync).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+      const card = (icon, tone, label, val, sub) => `
+        <div class="bg-slate-900 border border-construction-border rounded-xl p-3 flex items-start justify-between gap-2">
+          <div><p class="text-[9px] font-bold uppercase text-slate-400 tracking-wider mb-1">${label}</p>
+            <p class="text-2xl font-black ${tone}">${val}</p><p class="text-[9px] text-slate-500 mt-1 leading-tight">${sub}</p></div>
+          <div class="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center shrink-0"><i data-lucide="${icon}" class="w-4.5 h-4.5 ${tone}"></i></div></div>`;
+      document.getElementById('store-summary-cards').innerHTML =
+        card('shield-check', 'text-blue-400', 'Safety Items', items.length, 'PPE + Safety tracked') +
+        card('bell-ring', 'text-red-400', 'Low Stock', low.length, low.length ? 'below minimum — reorder' : 'all above minimum') +
+        card('users', 'text-amber-400', 'With Contractors', holders.length, `${holders.reduce((s, c) => s + c.items.filter(i => i.inHand > 0).length, 0)} item lines in hand`) +
+        card('alert-triangle', 'text-orange-400', 'Damaged / Unusable', dmg, 'items needing disposal');
+      document.getElementById('store-low-alert').innerHTML = low.length ? `
+        <div class="rounded-xl border border-red-900/60 bg-red-950/30 p-3">
+          <p class="text-[10px] font-bold uppercase tracking-widest text-red-400 flex items-center gap-1.5 mb-2"><i data-lucide="alert-octagon" class="w-3.5 h-3.5"></i> Low stock — needs reorder</p>
+          <div class="flex flex-wrap gap-1.5">${low.map(i => `<span class="text-[11px] font-semibold text-red-200 bg-red-900/40 border border-red-800/50 rounded-lg px-2 py-1">${stE(i.name)} · <b>${stQty(i.stock)}</b>/${stQty(i.minStock)} ${stE(i.unit)}</span>`).join('')}</div></div>` : '';
+      document.getElementById('store-tabs').innerHTML = stPills([
+        { v: 'stock', l: 'Store Stock' }, { v: 'holding', l: `Contractor Holding (${holders.length})` },
+        { v: 'issues', l: 'Issues' }, { v: 'returns', l: 'Returns' }], _storeTab, 'setStoreTab');
+      renderStorePane();
     }
 
-    function renderStoreIssues() {
-      const container = document.getElementById('store-issues-section');
-      if (!container) return;
-      const entries = (_storeIssues.entries || []);
-      const q = _storeIssueFilter.toLowerCase();
-      const filtered = q
-        ? entries.filter(e =>
-            (e.issuedToName||'').toLowerCase().includes(q) ||
-            (e.materialName||'').toLowerCase().includes(q) ||
-            (e.date||'').includes(q))
-        : entries;
+    function renderStorePane() {
+      const pane = document.getElementById('store-pane');
+      if (!pane) return;
+      let html = '';
+      if (_storeTab === 'stock') html = storePaneStock();
+      else if (_storeTab === 'holding') html = storePaneHolding();
+      else if (_storeTab === 'issues') html = storePaneIssues();
+      else html = storePaneReturns();
+      pane.innerHTML = html;
+      try { lucide.createIcons(); } catch (e) {}
+    }
 
-      if (!filtered.length) {
-        container.innerHTML = `
-          <div class="text-center text-xs text-slate-500 py-6">
-            ${entries.length ? 'No entries match your search.' : 'No issue records yet. Issue entries from the Store Portal will appear here.'}
-          </div>`;
-        return;
-      }
+    function storePaneStock() {
+      const list = (_storeStock.items || []).filter(i => stMatch(i.name, i.category));
+      if (!list.length) return stEmpty('package', (_storeStock.items || []).length ? 'No material matches your search.' : 'No data yet. The Store Incharge must save an entry in the Store Portal first.');
+      const cell = (l, v, c) => `<div class="text-center"><p class="text-[8px] font-bold uppercase text-slate-500">${l}</p><p class="text-sm font-black ${v > 0 ? c : 'text-slate-600'}">${stQty(v)}</p></div>`;
+      return '<div class="grid gap-3 md:grid-cols-2">' + list.map(i => {
+        const out = i.stock <= 0;
+        const tag = out ? '<span class="text-[9px] font-bold text-red-300 bg-red-900/40 px-1.5 py-0.5 rounded">OUT OF STOCK</span>'
+          : i.lowStock ? '<span class="text-[9px] font-bold text-red-300 bg-red-900/40 px-1.5 py-0.5 rounded">⚠ LOW</span>'
+          : '<span class="text-[9px] font-bold text-green-300 bg-green-900/40 px-1.5 py-0.5 rounded">✓ OK</span>';
+        return `<div class="rounded-xl border ${i.lowStock || out ? 'border-red-800/60' : 'border-construction-border'} bg-slate-900 p-3">
+          <div class="flex items-start justify-between gap-2 mb-2.5">
+            <div class="min-w-0"><p class="text-sm font-bold text-slate-100 truncate">${stE(i.name)}</p><div class="flex items-center gap-1.5 mt-1">${stCat(i.category)}${tag}</div></div>
+            <div class="text-right shrink-0"><p class="text-[9px] text-slate-500 uppercase font-bold">In store</p><p class="text-2xl font-black ${i.lowStock || out ? 'text-red-400' : 'text-green-400'} leading-none">${stQty(i.stock)}</p><p class="text-[9px] text-slate-500">${stE(i.unit)}</p></div></div>
+          <div class="grid grid-cols-4 gap-1 bg-slate-950/60 rounded-lg p-2">${cell('Contractors', i.withContractors, 'text-amber-400')}${cell('Damaged', i.damaged, 'text-yellow-400')}${cell('Not usable', i.notUsable, 'text-orange-400')}${cell('Condemned', i.condemned, 'text-red-400')}</div>
+          <p class="text-[9px] text-slate-500 mt-2">Total ${stQty(i.total)} · Received ${stQty(i.totalIn)} · Issued ${stQty(i.totalOut)}${i.minStock > 0 ? ' · Min ' + stQty(i.minStock) : ''}</p></div>`;
+      }).join('') + '</div>';
+    }
 
-      // Group by issuedToName
-      const grouped = {};
-      filtered.forEach(e => {
-        const key = `${e.issuedToType||'?'} · ${e.issuedToName||'Unknown'}`;
-        if (!grouped[key]) grouped[key] = { type: e.issuedToType, name: e.issuedToName, entries: [] };
-        grouped[key].entries.push(e);
-      });
+    function storePaneHolding() {
+      let cs = (_storeHold.contractors || []).map(c => ({ ...c, items: c.items.filter(i => (_storeHoldAll || i.inHand > 0.0001) && stMatch(c.name, i.name)) })).filter(c => c.items.length);
+      const pills = `<div class="flex gap-1.5">${stPills([{ v: 'now', l: 'Holding now' }, { v: 'all', l: 'All history' }], _storeHoldAll ? 'all' : 'now', 'setStoreHoldAll')}</div>`;
+      if (!cs.length) return pills + stEmpty('users', 'No contractor is holding safety material right now.');
+      return pills + cs.map(c => {
+        const tIn = c.items.reduce((s, i) => s + i.inHand, 0);
+        return `<div class="rounded-xl border border-construction-border bg-slate-900 overflow-hidden">
+          <div class="px-3 py-2.5 bg-slate-800 flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-lg bg-purple-900/40 text-purple-300 font-black flex items-center justify-center shrink-0">${stE(c.name.charAt(0).toUpperCase())}</div>
+            <p class="text-sm font-bold text-slate-100 truncate flex-1">${stE(c.name)}</p>
+            <div class="text-right"><p class="text-lg font-black ${tIn > 0 ? 'text-amber-400' : 'text-green-400'} leading-none">${stQty(tIn)}</p><p class="text-[9px] text-slate-500">${tIn > 0 ? 'in hand' : 'all returned'}</p></div></div>
+          <div class="overflow-x-auto"><table class="w-full text-xs"><thead><tr class="text-left bg-slate-900/60">
+            <th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500">Material</th><th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500 text-right">Issued</th>
+            <th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500 text-right">Returned</th><th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500 text-right">In hand</th></tr></thead>
+            <tbody class="divide-y divide-slate-800/60">${c.items.map(i => {
+              const rets = [['Good', i.retGood], ['Damaged', i.retDamaged], ['NotUsable', i.retNotUsable], ['Condemned', i.retCondemned]].filter(r => r[1] > 0)
+                .map(r => `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full ${STORE_COND[r[0]].c}">${STORE_COND[r[0]].l} ${stQty(r[1])}</span>`).join(' ');
+              return `<tr><td class="px-3 py-2"><p class="font-semibold text-slate-200">${stE(i.name)} <span class="text-[9px] text-slate-500">${stE(i.unit)}</span></p>
+                <div class="flex flex-wrap gap-1 mt-1">${i.condNew ? `<span class="text-[9px] font-bold text-sky-300 bg-sky-900/30 px-1.5 py-0.5 rounded-full">NEW ${stQty(i.condNew)}</span>` : ''}${i.condOld ? `<span class="text-[9px] font-bold text-slate-300 bg-slate-700/50 px-1.5 py-0.5 rounded-full">OLD ${stQty(i.condOld)}</span>` : ''}${rets}</div>
+                <p class="text-[9px] text-slate-600 mt-1">Last issue ${stDate(i.lastIssue)}${i.lastReturn ? ' · Last return ' + stDate(i.lastReturn) : ''}</p></td>
+                <td class="px-3 py-2 text-right font-bold text-slate-300">${stQty(i.issued)}</td><td class="px-3 py-2 text-right font-bold text-green-400">${stQty(i.returned)}</td>
+                <td class="px-3 py-2 text-right font-black ${i.inHand > 0 ? 'text-amber-400' : 'text-slate-500'}">${stQty(i.inHand)}</td></tr>`;
+            }).join('')}</tbody></table></div></div>`;
+      }).join('');
+    }
 
-      container.innerHTML = Object.values(grouped).map(g => `
-        <div class="rounded-xl border border-construction-border overflow-hidden mb-3">
-          <div class="bg-slate-800 px-3 py-2 flex items-center gap-2">
-            <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${g.type==='Contractor'?'text-amber-400 bg-amber-900/30':'text-blue-400 bg-blue-900/30'}">${g.type||'?'}</span>
-            <span class="text-xs font-bold text-slate-200">${g.name||'Unknown'}</span>
-            <span class="ml-auto text-[9px] text-slate-500">${g.entries.length} issue${g.entries.length>1?'s':''}</span>
-          </div>
-          <table class="w-full text-xs">
-            <thead>
-              <tr class="bg-slate-900/60 text-left">
-                <th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500">Date</th>
-                <th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500">Material</th>
-                <th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500 text-right">Qty</th>
-                <th class="px-3 py-1.5 text-[9px] font-bold uppercase text-slate-500">Purpose</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-800/60">
-              ${g.entries.map(e => `
-                <tr class="hover:bg-slate-800/30">
-                  <td class="px-3 py-2 text-[10px] text-slate-400">${e.date||'—'}</td>
-                  <td class="px-3 py-2 text-xs text-slate-200">${e.materialName||'—'}
-                    <span class="ml-1 text-[8px] uppercase font-bold ${e.materialCategory==='PPE'?'text-orange-400':'text-red-400'}">${e.materialCategory||''}</span>
-                  </td>
-                  <td class="px-3 py-2 text-sm font-black text-red-400 text-right">${e.qty} <span class="text-[9px] font-normal text-slate-500">${e.unit||''}</span></td>
-                  <td class="px-3 py-2 text-[10px] text-slate-500">${e.purpose||'—'}</td>
-                </tr>`).join('')}
-            </tbody>
-          </table>
-        </div>`).join('');
+    function storePaneIssues() {
+      const all = _storeIssues.entries || [];
+      const cnt = t => t === 'all' ? all.length : all.filter(e => e.issuedToType === t).length;
+      const pills = `<div class="flex gap-1.5 overflow-x-auto">${stPills([{ v: 'all', l: `All (${cnt('all')})` }, { v: 'Contractor', l: `Contractor (${cnt('Contractor')})` }, { v: 'Labour', l: `Labour (${cnt('Labour')})` }, { v: 'Site', l: `Other site (${cnt('Site')})` }], _storeIssueType, 'setStoreIssueType')}</div>`;
+      const list = all.filter(e => (_storeIssueType === 'all' || e.issuedToType === _storeIssueType) && stMatch(e.materialName, e.issuedToName, e.contractorName, e.toSite));
+      if (!list.length) return pills + stEmpty('arrow-up-from-line', all.length ? 'No entries match.' : 'No issue records yet.');
+      return pills + list.map(e => {
+        const t = e.issuedToType || 'Contractor';
+        const tone = t === 'Site' ? 'text-purple-300 bg-purple-900/30' : t === 'Labour' ? 'text-blue-300 bg-blue-900/30' : 'text-amber-300 bg-amber-900/30';
+        const to = t === 'Site' ? 'Site: ' + (e.toSite || e.issuedToName) : e.issuedToName;
+        return `<div class="rounded-xl border border-construction-border bg-slate-900 p-3 flex items-center gap-3">
+          <div class="min-w-0 flex-1"><p class="text-sm font-bold text-slate-100 truncate">${stE(e.materialName)}</p>
+            <p class="text-[11px] text-slate-300 truncate">→ ${stE(to)}${t === 'Labour' && e.contractorName ? ` <span class="text-slate-500">(${stE(e.contractorName)})</span>` : ''}</p>
+            <div class="flex items-center gap-1.5 mt-1 flex-wrap"><span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${tone}">${t === 'Site' ? 'Transfer' : t}</span>${stCat(e.materialCategory)}
+              ${t === 'Site' ? '' : `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${e.condition === 'Old' ? 'text-slate-300 bg-slate-700/50' : 'text-sky-300 bg-sky-900/30'}">${e.condition === 'Old' ? 'Old / Used' : 'New'}</span>`}</div>
+            <p class="text-[10px] text-slate-500 mt-1 truncate">${stDate(e.date)}${e.purpose ? ' · ' + stE(e.purpose) : ''}</p></div>
+          <div class="text-right shrink-0"><p class="text-lg font-black text-red-400 leading-none">−${stQty(e.qty)}</p><p class="text-[9px] text-slate-500 mt-0.5">${stE(e.unit)}</p></div></div>`;
+      }).join('');
+    }
+
+    function storePaneReturns() {
+      const all = _storeReturns.entries || [];
+      const tot = {}; Object.keys(STORE_COND).forEach(k => tot[k] = 0);
+      all.forEach(e => { if (tot[e.condition] !== undefined) tot[e.condition] += Number(e.qty || 0); });
+      const sum = `<div class="grid grid-cols-2 md:grid-cols-4 gap-2">${Object.keys(STORE_COND).map(k => `<div class="rounded-xl border border-construction-border bg-slate-900 p-2.5"><p class="text-[9px] font-bold uppercase text-slate-400">${STORE_COND[k].l}</p><p class="text-xl font-black ${STORE_COND[k].c.split(' ')[0]}">${stQty(tot[k])}</p></div>`).join('')}</div>`;
+      const pills = `<div class="flex gap-1.5 overflow-x-auto">${stPills([{ v: 'all', l: `All (${all.length})` }, ...Object.keys(STORE_COND).map(k => ({ v: k, l: `${STORE_COND[k].l} (${all.filter(e => e.condition === k).length})` }))], _storeRetCond, 'setStoreRetCond')}</div>`;
+      const list = all.filter(e => (_storeRetCond === 'all' || e.condition === _storeRetCond) && stMatch(e.materialName, e.contractorName, e.returnedBy));
+      if (!list.length) return sum + pills + stEmpty('undo-2', all.length ? 'No entries match.' : 'No returns recorded yet.');
+      const dates = [...new Set(list.map(e => e.date))];
+      return sum + pills + dates.map(d => `<div><p class="text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1.5 flex items-center gap-1.5"><i data-lucide="calendar" class="w-3 h-3 text-amber-400"></i> ${stDate(d)}</p><div class="space-y-1.5">` +
+        list.filter(e => e.date === d).map(e => `<div class="rounded-xl border border-construction-border bg-slate-900 p-3 flex items-center gap-3">
+          <div class="min-w-0 flex-1"><p class="text-sm font-bold text-slate-100 truncate">${stE(e.materialName)}</p>
+            <p class="text-[11px] text-slate-300 truncate">← ${stE(e.contractorName)}${e.returnedBy ? ` <span class="text-slate-500">(${stE(e.returnedBy)})</span>` : ''}</p>
+            <div class="flex items-center gap-1.5 mt-1">${stCondChip(e.condition)}${stCat(e.materialCategory)}</div>
+            ${e.remarks ? `<p class="text-[10px] text-slate-500 mt-1 truncate">${stE(e.remarks)}</p>` : ''}</div>
+          <div class="text-right shrink-0"><p class="text-lg font-black text-amber-400 leading-none">${stQty(e.qty)}</p><p class="text-[9px] text-slate-500 mt-0.5">${stE(e.unit)}</p></div></div>`).join('') + '</div></div>').join('');
     }
 
     function setupFirestoreListener() {
