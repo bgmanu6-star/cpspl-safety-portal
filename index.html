@@ -1507,6 +1507,22 @@ service cloud.firestore {
     let _storeIssues = { lastSync: null, entries: [] };
     let _storeIssueFilter = '';
 
+    // ---- Worker Induction register -> date-wise induction counts (doc cpspl_safety/inductions, written by the Worker Induction PWA) ----
+    let _indData = null;   // { byDate: {'YYYY-MM-DD': n}, total }
+    let _indListenerOff = null;
+    function setupInductionListener() {
+      if (!db) return;
+      if (_indListenerOff) _indListenerOff();
+      _indListenerOff = db.collection(FS_COL).doc('inductions').onSnapshot(snap => {
+        _indData = snap.exists ? (snap.data() || null) : null;
+        try { renderSafetyDashboard(); } catch (e) {}
+        try { renderDashboardStats(); } catch (e) {}
+      }, () => {});
+    }
+    const indOnDate  = d   => _indData ? ((_indData.byDate || {})[d] || 0) : null;
+    const indInMonth = pfx => _indData ? Object.keys(_indData.byDate || {}).filter(k => k.startsWith(pfx)).reduce((a, k) => a + _indData.byDate[k], 0) : null;
+    const indTotalAll = () => _indData ? (_indData.total || 0) : null;
+
     function setupStoreListener() {
       if (!db) return;
       if (_storeListenerOff) _storeListenerOff();
@@ -1726,6 +1742,7 @@ service cloud.firestore {
         setFirebaseStatus('online');
         setupFirestoreListener();
         setupStoreListener();
+        setupInductionListener();
 
       } catch (err) {
         console.error('Firebase init failed:', err);
@@ -2219,7 +2236,7 @@ service cloud.firestore {
       document.getElementById('kpi-incidents').innerText = openIncidents;
 
       // Worker induction count — written by Worker Induction PWA into the same Firebase doc
-      const inductionCount = dbState.workerInductionCount || 0;
+      const inductionCount = _indData ? (_indData.total || 0) : (dbState.workerInductionCount || 0);
       const inductEl = document.getElementById('kpi-induction-count');
       if (inductEl) inductEl.innerHTML = `${inductionCount} <span class="text-xs font-normal text-slate-400">Inducted</span>`;
 
@@ -3422,7 +3439,7 @@ service cloud.firestore {
 
     function renderSafetyDashboard() {
       const metrics = dbState.safetyMetrics || [];
-      const bl = dbState.projectBaseline || {};
+      let bl = dbState.projectBaseline || {};
       const today = todayKey();
       const month = today.slice(0, 7);
 
@@ -3439,6 +3456,9 @@ service cloud.firestore {
       const t  = sum(m => (m.date||'') === today);
       const mo = sum(m => (m.date||'').slice(0,7) === month);
       const all = sum(() => true);
+      // inductions come from the Worker Induction register (date-wise) when it is connected
+      const _iT = indOnDate(today), _iM = indInMonth(month), _iA = indTotalAll();
+      if (_iT !== null) { t.induction = _iT; mo.induction = _iM; all.induction = _iA; bl = Object.assign({}, bl, { induction: 0 }); }
 
       const proj = {
         toolbox:    all.toolbox    + (bl.toolbox    || 0),
@@ -3511,6 +3531,7 @@ service cloud.firestore {
         .reduce((a,m) => ({ toolbox: a.toolbox+(m.toolboxTalks||0), attendance: a.attendance+(m.attendance||0),
           induction: a.induction+(m.inductions||0), firstAid: a.firstAid+(m.firstAid||0), penalties: a.penalties+(m.penalties||0) }),
           { toolbox:0, attendance:0, induction:0, firstAid:0, penalties:0 });
+      if (indInMonth(monthPfx) !== null) smTotals.induction = indInMonth(monthPfx);
 
       const allObs    = dbState.hazards || [];
       const mc = dbState.hseManualCounts || {};
@@ -3717,6 +3738,7 @@ ${sec('Manpower & Exposure Log')}
         .reduce((a,m) => ({ toolbox: a.toolbox+(m.toolboxTalks||0), attendance: a.attendance+(m.attendance||0),
           induction: a.induction+(m.inductions||0), firstAid: a.firstAid+(m.firstAid||0), penalties: a.penalties+(m.penalties||0) }),
           { toolbox:0, attendance:0, induction:0, firstAid:0, penalties:0 });
+      if (indInMonth(monthPfx) !== null) smTotals.induction = indInMonth(monthPfx);
 
       const allObs = dbState.hazards || [];
       const mc     = dbState.hseManualCounts || {};
@@ -3786,10 +3808,11 @@ ${sec('Manpower & Exposure Log')}
 
       // --- Sheet 3: Safety Metrics (day-wise) ---
       const smHeader = [['Date', 'Toolbox Talks', 'TBT Attendance', 'Inductions', 'First Aid', 'Penalties']];
-      const smDetailRows = (dbState.safetyMetrics || [])
-        .filter(m => (m.date||'').startsWith(monthPfx))
-        .sort((a,b) => a.date.localeCompare(b.date))
-        .map(m => [m.date, m.toolboxTalks||0, m.attendance||0, m.inductions||0, m.firstAid||0, m.penalties||0]);
+      const smByDate = {};
+      (dbState.safetyMetrics || []).filter(m => (m.date||'').startsWith(monthPfx)).forEach(m => { smByDate[m.date] = m; });
+      if (_indData) Object.keys(_indData.byDate || {}).filter(d => d.startsWith(monthPfx)).forEach(d => { if (!smByDate[d]) smByDate[d] = {}; });
+      const smDetailRows = Object.keys(smByDate).sort()
+        .map(d => { const m = smByDate[d]; return [d, m.toolboxTalks||0, m.attendance||0, _indData ? indOnDate(d) : (m.inductions||0), m.firstAid||0, m.penalties||0]; });
       const ws3 = XLSX.utils.aoa_to_sheet(smHeader.concat(smDetailRows));
       ws3['!cols'] = [{ wch: 13 }, { wch: 14 }, { wch: 16 }, { wch: 12 }, { wch: 11 }, { wch: 11 }];
       XLSX.utils.book_append_sheet(wb, ws3, 'Safety Metrics');
