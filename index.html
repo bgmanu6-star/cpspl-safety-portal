@@ -1514,8 +1514,28 @@ service cloud.firestore {
     const indInMonth = pfx => _indData ? Object.keys(_indData.byDate || {}).filter(k => k.startsWith(pfx)).reduce((a, k) => a + _indData.byDate[k], 0) : null;
     const indTotalAll = () => _indData ? (_indData.total || 0) : null;
 
+    // Share contractor names + recent daily manpower with the Store Portal (it cannot read this document itself)
+    let _pushCtrT = null, _pushCtrSig = '';
+    function pushContractorsToStore() {
+      if (!db || !_firebaseMode) return;
+      clearTimeout(_pushCtrT);
+      _pushCtrT = setTimeout(async () => {
+        try {
+          const contractors = (dbState.contractors || []).filter(c => c && c.name).map(c => ({ id: c.id, name: c.name }));
+          const cut = new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10);
+          const manpower = (dbState.manpower || []).filter(e => e && e.date >= cut).map(e => ({ date: e.date,
+            contractorWorkers: (e.contractorWorkers || []).map(w => ({ contractorId: w.contractorId, dayWorkers: parseInt(w.dayWorkers) || 0, nightWorkers: parseInt(w.nightWorkers) || 0 })) }));
+          const sig = JSON.stringify([contractors, manpower]);
+          if (sig === _pushCtrSig) return;
+          await db.collection('cpspl_store').doc('state').set({ ctoSync: { contractors, manpower, updatedAt: new Date().toISOString() } }, { merge: true });
+          _pushCtrSig = sig;
+        } catch (e) { console.warn('Store contractor sync failed', e); }
+      }, 1500);
+    }
+
     function setupStoreListener() {
       if (!db) return;
+      pushContractorsToStore();
       if (_storeListenerOff) _storeListenerOff();
       _storeListenerOff = db.collection('cpspl_store').doc('state').onSnapshot(snap => {
         if (!snap.exists) return;
@@ -1766,6 +1786,7 @@ service cloud.firestore {
           try {
             await db.collection(FS_COL).doc(FS_DOC).set(dbState);
             setFirebaseStatus('online');
+            pushContractorsToStore();
           } catch (err) {
             console.error('Firestore save error:', err);
             showToast('Save to Firebase failed. Data saved locally.', 'error');
