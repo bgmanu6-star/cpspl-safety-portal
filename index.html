@@ -1618,18 +1618,19 @@ service cloud.firestore {
     }
 
     function storePaneIssues() {
-      const all = _storeIssues.entries || [];
+      // labour is part of the contractor — old synced entries typed 'Labour' are shown as Contractor
+      const all = (_storeIssues.entries || []).map(e => e.issuedToType === 'Labour' ? { ...e, issuedToType: 'Contractor', issuedToName: e.contractorName || e.issuedToName } : e);
       const cnt = t => t === 'all' ? all.length : all.filter(e => e.issuedToType === t).length;
-      const pills = `<div class="flex gap-1.5 overflow-x-auto">${stPills([{ v: 'all', l: `All (${cnt('all')})` }, { v: 'Contractor', l: `Contractor (${cnt('Contractor')})` }, { v: 'Labour', l: `Labour (${cnt('Labour')})` }, { v: 'Site', l: `Other site (${cnt('Site')})` }], _storeIssueType, 'setStoreIssueType')}</div>`;
+      const pills = `<div class="flex gap-1.5 overflow-x-auto">${stPills([{ v: 'all', l: `All (${cnt('all')})` }, { v: 'Contractor', l: `Contractor (${cnt('Contractor')})` }, { v: 'Site', l: `Other site (${cnt('Site')})` }], _storeIssueType, 'setStoreIssueType')}</div>`;
       const list = all.filter(e => (_storeIssueType === 'all' || e.issuedToType === _storeIssueType) && stMatch(e.materialName, e.issuedToName, e.contractorName, e.toSite));
       if (!list.length) return pills + stEmpty('arrow-up-from-line', all.length ? 'No entries match.' : 'No issue records yet.');
       return pills + list.map(e => {
         const t = e.issuedToType || 'Contractor';
-        const tone = t === 'Site' ? 'text-purple-300 bg-purple-900/30' : t === 'Labour' ? 'text-blue-300 bg-blue-900/30' : 'text-amber-300 bg-amber-900/30';
+        const tone = t === 'Site' ? 'text-purple-300 bg-purple-900/30' : 'text-amber-300 bg-amber-900/30';
         const to = t === 'Site' ? 'Site: ' + (e.toSite || e.issuedToName) : e.issuedToName;
         return `<div class="rounded-xl border border-construction-border bg-slate-900 p-3 flex items-center gap-3">
           <div class="min-w-0 flex-1"><p class="text-sm font-bold text-slate-100 truncate">${stE(e.materialName)}</p>
-            <p class="text-[11px] text-slate-300 truncate">→ ${stE(to)}${t === 'Labour' && e.contractorName ? ` <span class="text-slate-500">(${stE(e.contractorName)})</span>` : ''}</p>
+            <p class="text-[11px] text-slate-300 truncate">→ ${stE(to)}</p>
             <div class="flex items-center gap-1.5 mt-1 flex-wrap"><span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${tone}">${t === 'Site' ? 'Transfer' : t}</span>${stCat(e.materialCategory)}
               ${t === 'Site' ? '' : `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full ${e.condition === 'Old' ? 'text-slate-300 bg-slate-700/50' : 'text-sky-300 bg-sky-900/30'}">${e.condition === 'Old' ? 'Old / Used' : 'New'}</span>`}</div>
             <p class="text-[10px] text-slate-500 mt-1 truncate">${stDate(e.date)}${e.purpose ? ' · ' + stE(e.purpose) : ''}</p></div>
