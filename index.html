@@ -365,6 +365,18 @@ service cloud.firestore {
               </div>
             </div>
 
+            <!-- Total Manhours since project start -->
+            <div class="bg-construction-cardBg border border-construction-border rounded-xl p-4 flex items-center gap-4">
+              <div class="w-10 h-10 rounded-lg bg-orange-500/10 flex items-center justify-center text-construction-orange shrink-0">
+                <i data-lucide="hard-hat" class="w-5 h-5"></i>
+              </div>
+              <div class="flex-grow">
+                <p class="text-slate-400 text-xs font-semibold uppercase tracking-wider">Total Manhours Since Project Start</p>
+                <p id="kpi-total-manhours" class="text-2xl font-extrabold text-construction-orange mt-1">0 <span class="text-xs font-normal text-slate-400">Hours</span></p>
+                <p id="kpi-total-manhours-split" class="text-[10px] text-slate-500 mt-0.5"></p>
+              </div>
+            </div>
+
             <!-- WORKER INDUCTION COUNT (synced from Worker Induction PWA via Firebase) -->
             <div class="bg-construction-cardBg border border-construction-border rounded-xl p-4 flex items-center gap-4">
               <div class="w-10 h-10 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-400 shrink-0">
@@ -2228,6 +2240,10 @@ service cloud.firestore {
       document.getElementById('kpi-labour').innerHTML = `${workerCount} <span class="text-[10px] font-normal text-slate-400">Workers</span>`;
       document.getElementById('kpi-total-manpower').innerHTML = `${totalManpower} <span class="text-[10px] font-normal text-slate-400">On Site</span>`;
       document.getElementById('kpi-manhours').innerHTML = `${todayManhours} <span class="text-[10px] font-normal text-slate-400">Hrs</span>`;
+      const baseMH = Number((dbState.projectBaseline || {}).manhours) || 0;
+      const loggedMH = (dbState.manpower || []).reduce((s, e) => s + mpManhours(e), 0);
+      document.getElementById('kpi-total-manhours').innerHTML = `${(baseMH + loggedMH).toLocaleString('en-IN')} <span class="text-xs font-normal text-slate-400">Hours</span>`;
+      document.getElementById('kpi-total-manhours-split').textContent = baseMH ? `${baseMH.toLocaleString('en-IN')} before app + ${loggedMH.toLocaleString('en-IN')} logged in app` : `${loggedMH.toLocaleString('en-IN')} logged in app`;
       document.getElementById('kpi-safehours').innerHTML = `${monthlyManhours.toLocaleString()} <span class="text-xs font-normal text-emerald-500">Hours this month</span>`;
 
       // Render contractor-wise breakdown for today on dashboard
